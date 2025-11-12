@@ -10,6 +10,8 @@ struct spinlock tickslock;
 uint ticks;
 
 extern char trampoline[], uservec[];
+extern int passTotal;
+extern struct spinlock passlock;
 
 // in kernelvec.S, calls kerneltrap().
 void kernelvec();
@@ -81,8 +83,17 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if(which_dev == 2) {
+    struct proc *p = myproc();
+    if (p && p->state ==RUNNING) {
+      p->runtime++;
+      p->pass += p->stride;
+      acquire(&passlock);
+      passTotal += p->stride;
+      release(&passlock);
+    }
     yield();
+  }
 
   prepare_return();
 

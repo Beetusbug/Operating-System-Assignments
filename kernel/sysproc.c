@@ -6,6 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+#include "pstat.h"
 
 uint64
 sys_exit(void)
@@ -104,4 +105,93 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+uint64
+sys_getfilenum(void)
+{
+  int pid;
+  argint(0, &pid);
+  
+    struct proc *p;
+    int count = 0;
+    for(p = proc; p < &proc[NPROC]; p++){
+      acquire(&p -> lock);
+      if(p->pid == pid){
+        for(int i = 0; i < NOFILE; i++){
+          if(p->ofile[i] != 0)
+          count++;
+        }
+        release(&p -> lock);
+        return count;
+      }
+      release(&p -> lock);
+    }
+    return -1;
+}
+
+extern struct proc proc[NPROC];
+
+uint64
+sys_getpinfo(void)
+{
+  uint64 uaddr;
+  argaddr(0, &uaddr);
+  if (uaddr == 0)
+  return -1;
+
+  struct pstat kps;
+  struct proc *p;
+
+  int local_passTotal;
+  acquire(&passlock);
+  local_passTotal = passTotal;
+  release(&passlock);
+
+  for (int i = 0; i < NPROC; i++) {
+    p = &proc[i];
+    acquire(&p->lock);
+    kps.inused[i] = (p->state != UNUSED);
+    kps.pid[i] = p->pid;
+    kps.runtime[i] = p->runtime;
+    kps.pass[i] = p->pass;
+    kps.stride[i] = p->stride;
+    release(&p->lock);
+  }
+
+  kps.passTotal = local_passTotal;
+
+  struct proc *cur = myproc();
+  if(copyout(cur->pagetable, uaddr, (char *)&kps, sizeof(kps)) <0 )
+  return -1;
+
+return 0;
+}
+
+uint64
+sys_setStride(void) {
+  int stride;
+  argint(0, &stride);
+  if (stride < 1) {
+    return -1;
+  }
+
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  p->stride = stride;
+  release(&p->lock);
+  return 0;
+}
+
+uint64
+sys_pgaccess(void){
+  uint64 va;
+  int npages;
+  uint64 user_dst;
+
+  argaddr(0, &va);
+  argint(1, &npages);
+  argaddr(2, &user_dst);
+
+  return pgaccess(va, npages, user_dst);
 }

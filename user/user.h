@@ -1,4 +1,5 @@
 #define SBRK_ERROR ((char *)-1)
+#include "pstat.h"
 
 struct stat;
 
@@ -24,6 +25,10 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
+int getfilenum(int pid);
+int getpinfo(struct pstat*);
+int setStride(int);
+int pgaccess(void *va, int npages, void *mask);
 
 // ulib.c
 int stat(const char*, struct stat*);

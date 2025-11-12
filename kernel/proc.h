@@ -91,7 +91,9 @@ struct proc {
   int killed;                  // If non-zero, have been killed
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
-
+  int runtime;                 // Number of ticks this process has run
+  int pass;
+  int stride;
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 
@@ -105,3 +107,6 @@ struct proc {
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
 };
+extern struct proc proc[NPROC];
+extern struct spinlock passlock;
+extern int passTotal;

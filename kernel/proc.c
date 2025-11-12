@@ -5,12 +5,17 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "vm.h"
 
+#define MAXPASSTOTAL 1000000
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
 struct proc *initproc;
+
+int passTotal = 0;
+struct spinlock passlock;
 
 int nextpid = 1;
 struct spinlock pid_lock;
@@ -51,6 +56,7 @@ procinit(void)
   
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&passlock, "passlock");
   for(p = proc; p < &proc[NPROC]; p++) {
       initlock(&p->lock, "proc");
       p->state = UNUSED;
@@ -124,6 +130,9 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+  p->runtime = 0;
+  p->pass = 0;
+  p->stride = 1;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -224,8 +233,11 @@ userinit(void)
   p = allocproc();
   initproc = p;
   
-  p->cwd = namei("/");
+  printf(">>> userinit: pid %d pagetable %p\n", p->pid, p->pagetable);
+  vmprint(p->pagetable);
 
+
+  p->cwd = namei("/");
   p->state = RUNNABLE;
 
   release(&p->lock);
@@ -422,38 +434,48 @@ void
 scheduler(void)
 {
   struct proc *p;
+  struct proc *minp;
   struct cpu *c = mycpu();
 
   c->proc = 0;
-  for(;;){
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
+  for (;;) {
     intr_on();
-    intr_off();
+    acquire(&passlock);
+    if (passTotal >= MAXPASSTOTAL) {
+      passTotal = 0;
+      for (p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if (p->state !=- UNUSED) {
+          p->pass = 0;
+        }
+        release(&p->lock);
+      }
+    }
+    release(&passlock);
 
-    int found = 0;
+    minp = 0;
+    int minpass = __INT_MAX__;
     for(p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if(p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+      if (p->state == RUNNABLE && p->pass < minpass) {
+        minpass = p->pass;
+        if (minp != 0)
+          release(&minp->lock);
+        minp = p;
+      } else {
+        release(&p->lock);
       }
-      release(&p->lock);
     }
-    if(found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if (minp != 0) {
+      minp->state = RUNNING;
+      c->proc = minp;
+
+      swtch(&c->context, &minp->context);
+
+      c->proc = 0;
+      release(&minp->lock);
+    } else {
       asm volatile("wfi");
     }
   }

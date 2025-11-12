@@ -114,6 +114,32 @@ walk(pagetable_t pagetable, uint64 va, int alloc)
   return &pagetable[PX(0, va)];
 }
 
+static void
+vmprint_walk(pagetable_t pagetable, int depth)
+{
+  for(int i = 0; i < 512; i++){
+     pte_t pte = pagetable[i];
+    if(!(pte & PTE_V))
+    continue;
+
+    for(int d = 0; d < depth; d++){
+      printf(" ..");
+    }
+
+    printf("%d: pte %p pa %p\n", i, (void*)pte, (void*)PTE2PA(pte));
+
+    if (!(pte & (PTE_R | PTE_W | PTE_X))) {
+      pagetable_t child = (pagetable_t)PTE2PA(pte);
+      vmprint_walk(child, depth + 1);
+    }
+  }
+}
+
+void
+vmprint(pagetable_t pagetable){
+  printf("page table %p\n", (void*)pagetable);
+  vmprint_walk(pagetable, 1);
+}
 // Look up a virtual address, return the physical address,
 // or 0 if not mapped.
 // Can only be used to look up user pages.
@@ -482,5 +508,31 @@ ismapped(pagetable_t pagetable, uint64 va)
   if (*pte & PTE_V){
     return 1;
   }
+  return 0;
+}
+
+int
+pgaccess(uint64 va, int npages, uint64 user_dst){
+  struct proc *p = myproc();
+  uint64 mask = 0;
+  pte_t *pte;
+
+  if (npages > 64)
+    return -1;
+
+  for (int i = 0; i < npages; i++) {
+    pte = walk(p->pagetable, va + i * PGSIZE, 0);
+    if (pte == 0)
+      continue;
+
+    if (*pte & PTE_A) {
+      mask |= (1L << i);
+      *pte &= ~PTE_A;
+    }
+  }
+
+  if (copyout(p->pagetable, user_dst, (char *)&mask, sizeof(mask)) < 0)
+    return -1;
+
   return 0;
 }
